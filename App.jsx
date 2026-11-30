@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useRef } from "react";
 import { COST_DEFAULT, HAT_STATS, PART_LABELS, STATS, primeAtomList, atomLabel } from "./potential-engine.mjs";
 import { normalizePotentialSettings, normalizePotentialPresets, migratePotentialPrices as migratePrices } from "./potential-settings.mjs";
-import { preparePotentialConfig, potentialDisplayStats } from "./potential-calculator.mjs";
+import { preparePotentialConfig, potentialDisplayStats, resetModeComparison } from "./potential-calculator.mjs";
 import { CalculatorHeader, CalculatorFooter, CalculatorCard, CalculateButton, PresetControls, TradeEquipmentSettings, TradeResetCostSettings, ToggleField, PrimeCubeSettings } from "./ui.jsx";
 import { TradePriceEditor } from "./TradePriceEditor.jsx";
 import "./potential.css";
@@ -74,6 +74,7 @@ export default function App() {
   const [gloveRows, setGloveRows] = useState(initial.gloveRows);
   const [accPrices, setAccPrices] = useState(initial?.accPrices ?? { drop2: "", meso2: "", dropmeso: "", dm3: "" });
   const [pityMode, setPityMode] = useState(initial?.pityMode ?? "single"); // 스택>0 표시 모드: single | campaign
+  const [tripleReset, setTripleReset] = useState(!!initial?.tripleReset);
   const [primeOn, setPrimeOn] = useState(!!initial?.primeOn);
   const [primeCostEok, setPrimeCostEok] = useState(initial?.primeCostEok ?? "7");
   const [primeFixed, setPrimeFixed] = useState(initial?.primeFixed ?? "auto");
@@ -112,11 +113,11 @@ export default function App() {
   };
 
   // ---------- 자동 저장 & 프리셋 ----------
-  const snap = () => ({ level, part, itemPriceEok, fee, pity, floorEok, miracle, autoExclude, allstatCount: true, costs, statPrices, hatRows, gloveRows, accPrices, pityMode, primeOn, primeCostEok, primeFixed });
+  const snap = () => ({ level, part, itemPriceEok, fee, pity, floorEok, miracle, autoExclude, tripleReset, allstatCount: true, costs, statPrices, hatRows, gloveRows, accPrices, pityMode, primeOn, primeCostEok, primeFixed });
   useEffect(() => {
     const t = setTimeout(() => saveJSON(SAVE_KEY, snap()), 400);
     return () => clearTimeout(t);
-  }, [level, part, itemPriceEok, fee, pity, floorEok, miracle, autoExclude, costs, statPrices, hatRows, gloveRows, accPrices, pityMode, primeOn, primeCostEok, primeFixed]);
+  }, [level, part, itemPriceEok, fee, pity, floorEok, miracle, autoExclude, tripleReset, costs, statPrices, hatRows, gloveRows, accPrices, pityMode, primeOn, primeCostEok, primeFixed]);
 
   const [presets, setPresets] = useState(() => normalizePotentialPresets(loadJSON(PRESET_KEY, {})));
   const [presetName, setPresetName] = useState("");
@@ -129,7 +130,7 @@ export default function App() {
     if (s.level) setLevel(s.level);
     if (s.part) setPart(s.part);
     setItemPriceEok(s.itemPriceEok ?? "3"); setFee(s.fee ?? "3"); setPity(s.pity ?? "0"); setFloorEok(s.floorEok ?? "1.5");
-    setMiracle(!!s.miracle); setAutoExclude(s.autoExclude !== false);
+    setMiracle(!!s.miracle); setAutoExclude(s.autoExclude !== false); setTripleReset(!!s.tripleReset);
     setCosts(s.costs ?? { ...COST_DEFAULT[s.level ?? 200] });
     setStatPrices(migratePrices(s.statPrices ?? {}));
     setHatRows(s.hatRows);
@@ -223,7 +224,7 @@ export default function App() {
   targets.u.forEach((t) => (byId[t.id].u = t)); targets.l.forEach((t) => (byId[t.id].l = t));
 
   const cfgInput = useMemo(() => ({
-    targetsU: targets.u, targetsL: targets.l, part, level, miracle, autoExclude, fee, costs, itemPriceEok, floorEok, pity, pityMode,
+    targetsU: targets.u, targetsL: targets.l, part, level, miracle, autoExclude, tripleReset, fee, costs, itemPriceEok, floorEok, pity, pityMode,
     primeOn, primeCostEok, primeFixed,
     priceInputs: [
       ...(part !== "glove" ? ["u", "l"].flatMap(grade => [
@@ -234,7 +235,7 @@ export default function App() {
       ...(part === "glove" ? gloveRows.map(row => row.price) : []),
       ...(part === "acc" ? Object.values(accPrices) : []),
     ],
-  }), [thresholds, allThresholds, statPrices, hatRows, gloveRows, accPrices, targets, part, level, miracle, autoExclude, fee, costs, itemPriceEok, floorEok, pity, pityMode, primeOn, primeCostEok, primeFixed]);
+  }), [thresholds, allThresholds, statPrices, hatRows, gloveRows, accPrices, targets, part, level, miracle, autoExclude, tripleReset, fee, costs, itemPriceEok, floorEok, pity, pityMode, primeOn, primeCostEok, primeFixed]);
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState('판매가를 입력하면 자동으로 계산합니다.');
@@ -304,6 +305,8 @@ export default function App() {
   const sr = eng ? !!result.singleRound : false;
   const pm = sr ? result.pityMode : null;
   const disp = potentialDisplayStats(result);
+  const resetCompare = resetModeComparison(result);
+  const signedMeso = (v) => v === null ? "—" : (v >= 0 ? "+" : "") + fmtMeso(v);
   const compTotal = result && result.mc ? (result.mc.compRounds || result.mc.rounds) : 0;
   const compEntries = result && result.mc
     ? Object.entries(result.mc.tidCount).sort((a, b) => b[1] - a[1]).map(([tid, n]) => {
@@ -331,6 +334,8 @@ export default function App() {
             <CalculatorCard as="div" className="calculator-trade-toggles">
               <Toggle on={miracle} set={setMiracle} label="미라클데이 (등급업 확률 ×2)" color="#f2c744" />
               <Toggle on={autoExclude} set={setAutoExclude} label="판매 재설정 자동 최적화" />
+              <ToggleField on={tripleReset} onChange={setTripleReset} label="3회 재설정"
+                description="한 번에 같은 등급으로 3회(비용 3배) 재설정하고, 멈출 결과가 여러 개면 가장 좋은 결과를 고릅니다. 프라임 큐브는 1회씩 사용합니다." />
             </CalculatorCard>
             <PrimeCubeSettings prime={{ on: primeOn, cost: eokToMeso(primeCostEok), fixedKey: primeFixed }}
               onChange={prime => { setPrimeOn(prime.on); setPrimeCostEok(mesoToEok(prime.cost)); setPrimeFixed(prime.fixedKey); }}
@@ -520,6 +525,13 @@ export default function App() {
                     프라임 모드가 켜져 있지만 레전드리 타겟이 없어 프라임 단계를 계산하지 않았어요 (레전드리 매물 가격을 입력하세요).
                   </div>
                 )}
+                {resetCompare && (
+                  <div className="potential-reset-compare" style={{ background: "rgba(255,171,104,.08)", border: `1px solid rgba(255,171,104,.4)`, borderRadius: 10, padding: "10px 14px", fontSize: 12, color: C.accent, lineHeight: 1.6 }}>
+                    <b>3회 재설정</b> · 1회 재설정 대비 (장기 평균, 매물 1개당) · 순익 {signedMeso(resetCompare.single.profit)} → <b style={{ color: resetCompare.triple.profit >= resetCompare.single.profit ? C.ok : C.danger }}>{signedMeso(resetCompare.triple.profit)}</b>
+                    {" "}· 재설정 {resetCompare.single.resets.toFixed(1)}회 → <b style={{ color: C.text }}>{resetCompare.triple.resets.toFixed(1)}회</b>
+                    {" "}· 100억당 {signedMeso(resetCompare.single.profitPer100Eok)} → <b style={{ color: (resetCompare.triple.profitPer100Eok ?? 0) >= (resetCompare.single.profitPer100Eok ?? 0) ? C.ok : C.danger }}>{signedMeso(resetCompare.triple.profitPer100Eok)}</b>
+                  </div>
+                )}
                 {sr && (
                   <div style={{ display: "flex", gap: 6 }}>
                     {[["single", "단일 라운드"], ["campaign", "천장 소모까지 반복"]].map(([k, lb]) => (
@@ -695,6 +707,7 @@ export default function App() {
                   가정: 잠재능력 재설정(블랙큐브 동일 성능) · 에픽잠재부여주문서 비용 0 · 등업 롤은 새 등급 옵션으로 판정 ·
                   쓸만한 스킬(최대 1줄)/피격 무적류(최대 1~2줄) 재계산 규칙 반영 · "동일 결과 재출현 방지"는 생략(근사 범위는 모델 문서 참고) ·
                   미라클데이는 등급업 확률만 ×2 (천장 적립·옵션 확률 불변)
+                  {eng.batch === 3 && <> · 3회 재설정: 묶음 직전 등급으로 3회(비용 3배) · 멈출 결과 중 최고 선택 · 승급 뒤 남은 회차는 다음 매물 천장으로 이월 · 유니크 판매와 레전드리 승급이 함께 나오면 판매가가 레전드리 기대 가치 이상일 때만 유니크 판매</>}
                   {primeOn && <> · 프라임 큐브: 옵션 확률 블랙큐브 동일(2줄 20%·3줄 5% 상위 등급) · 조각 가치 미반영 · 구매 제한 미반영</>}
                 </div>
               </>

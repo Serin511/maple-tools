@@ -1156,6 +1156,28 @@ test('potential prices calculate a result and persist through navigation and rel
   });
 });
 
+test('potential triple reset compares with single resets and persists through reload', { timeout: 180_000 }, async () => {
+  await withPage(async page => {
+    await open(page, 'potential');
+    const toggle = page.getByRole('switch', { name: '3회 재설정', exact: true });
+    assert.equal(await toggle.getAttribute('aria-checked'), 'false');
+    await page.getByLabel('유니크 STR 12% 판매가 (억 메소)', { exact: true }).fill('10');
+    await page.getByText('라운드당 기대 순익 (장기)', { exact: true }).waitFor({ timeout: 60_000 });
+    const compare = page.locator('main:visible .potential-reset-compare');
+    assert.equal(await compare.count(), 0);
+    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-checked'), 'true');
+    await compare.waitFor({ timeout: 90_000 });
+    assert.match(await compare.innerText(), /1회 재설정 대비.*재설정 [\d.]+회 → [\d.]+회.*100억당/s);
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem('mpc:auto:v1'))?.tripleReset === true);
+    await page.reload();
+    await page.getByRole('heading', { level: 1, name: /잠재능력.*장사/ }).waitFor();
+    assert.equal(await page.getByRole('switch', { name: '3회 재설정', exact: true }).getAttribute('aria-checked'), 'true');
+    await compare.waitFor({ timeout: 90_000 });
+    await assertNoOverflow(page, 'potential triple reset');
+  });
+});
+
 test('potential always includes all-stat lines after restoring old settings and presets', { timeout: 180_000 }, async () => {
   const settings = {
     level: 200, part: 'heart', itemPriceEok: '2.375', fee: '2.75', pity: '0', floorEok: '1.125',

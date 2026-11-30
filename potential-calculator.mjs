@@ -1,4 +1,4 @@
-import { PITY, solveEngine, runMC, campaignStats } from './potential-engine.mjs';
+import { PITY, RESET_BATCH, solveEngine, runMC, campaignStats } from './potential-engine.mjs';
 
 const numeric = (value, label, { max = Infinity, integer = false } = {}) => {
   if (value == null || !['string', 'number'].includes(typeof value) || (typeof value === 'string' && value.trim() === '')) throw new Error(`${label}을(를) 입력해 주세요.`);
@@ -22,10 +22,11 @@ export function preparePotentialConfig(input) {
     itemPrice: numeric(input.itemPriceEok, '노작 매입가') * 1e8,
     floorPrice: numeric(input.floorEok, '레전드리 처분가') * 1e8,
     prime: { on: input.primeOn, cost: input.primeOn ? numeric(input.primeCostEok, '프라임 큐브 가격') * 1e8 : 0, fixedKey: input.primeFixed },
+    resetBatch: input.tripleReset ? RESET_BATCH : 1,
   };
 }
 
-const transferableEngine = ({ round, roundDist, ...engine }) => engine;
+const transferableEngine = ({ round, roundDist, campaignDist, ...engine }) => engine;
 
 // Use the same period for profit, reset spending and item purchases.
 export function potentialDisplayStats(result) {
@@ -40,6 +41,20 @@ export function potentialDisplayStats(result) {
   };
 }
 
+// Compare the triple-reset policy with the single-reset policy for the same
+// inputs, using long-run averages so both modes cover the same period.
+export function resetModeComparison(result) {
+  if (!result?.eng || result.error || !result.single) return null;
+  const metrics = ({ profit, cost, resets }) => {
+    const outlay = cost + result.cfg.itemPrice;
+    return {
+      profit, resets, profitPerReset: resets > 1e-9 ? profit / resets : null,
+      profitPer100Eok: outlay > 0 ? profit / outlay * 100e8 : null,
+    };
+  };
+  return { single: metrics(result.single.steady), triple: metrics(result.eng.steady) };
+}
+
 export function calculatePotentialStrategy(input, { simulation = {} } = {}) {
   const requestedCfg = preparePotentialConfig(input);
   const eng = solveEngine(requestedCfg);
@@ -47,6 +62,8 @@ export function calculatePotentialStrategy(input, { simulation = {} } = {}) {
   // including the no-Prime fallback when automatic selection finds no benefit.
   const cfg = eng.resolvedPrime ? { ...requestedCfg, prime: eng.resolvedPrime } : requestedCfg;
   const base = input.primeOn ? solveEngine({ ...cfg, prime: { on: false } }) : null;
+  // The single-reset comparison runs its own Prime selection from the requested input.
+  const single = cfg.resetBatch === RESET_BATCH ? solveEngine({ ...requestedCfg, resetBatch: 1 }) : null;
   const j0 = numeric(input.pity, '유→레 천장 스택', { max: PITY.unique, integer: true });
   const first = eng.round(j0);
   const singleRound = j0 > 0;
@@ -66,5 +83,6 @@ export function calculatePotentialStrategy(input, { simulation = {} } = {}) {
     eng: transferableEngine(eng), cfg, first, j0, mc, singleRound, camp,
     pityMode, base: base ? transferableEngine(base) : null, campaignWarning,
     targets: { u: input.targetsU, l: input.targetsL }, simulationWarning,
+    single: single ? transferableEngine(single) : null,
   };
 }
