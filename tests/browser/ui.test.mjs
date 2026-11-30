@@ -1694,6 +1694,50 @@ test('flame settings parse v2 and legacy storage independently', async () => {
   });
 });
 
+test('potential input codes move every setting to a fresh browser and reject damaged codes', async () => {
+  const miracle = '미라클데이 (등급업 확률 ×2)';
+  let code;
+  await withPage(async page => {
+    await open(page, 'potential');
+    const main = page.locator('main:visible');
+    await main.getByLabel('착용 부위', { exact: true }).selectOption('hat');
+    await main.getByLabel('유니크 STR 12% 판매가 (억 메소)', { exact: true }).fill('10');
+    await main.getByLabel('모자 1번 조합의 판매가 (억 메소)', { exact: true }).fill('30');
+    await main.getByRole('switch', { name: miracle, exact: true }).click();
+    await main.getByRole('button', { name: '현재 입력을 코드로 복사', exact: true }).click();
+    await waitForText(main.locator('.calculator-share-code [role="status"]'), /코드를 (복사했어요|만들었어요)/);
+    code = await main.getByLabel('입력 코드', { exact: true }).inputValue();
+    assert.match(code, /^[0-9A-Za-z]{8,}$/);
+  }, { init: idleWorkers });
+
+  await withPage(async page => {
+    await open(page, 'potential');
+    const main = page.locator('main:visible');
+    const input = main.getByLabel('입력 코드', { exact: true });
+    const load = main.getByRole('button', { name: '코드 불러오기', exact: true });
+    assert.equal(await load.isDisabled(), true);
+    await input.fill(code.slice(0, 3) + (code[3] === 'A' ? 'B' : 'A') + code.slice(4));
+    await load.click();
+    await waitForText(main.locator('.calculator-share-code [role="alert"]'), /코드가 올바르지 않습니다/);
+    assert.equal(await main.getByLabel('착용 부위', { exact: true }).inputValue(), 'acc', 'A damaged code must not change the inputs.');
+
+    await input.fill(`  ${code}  `);
+    await input.press('Enter');
+    await waitForText(main.locator('.calculator-share-code [role="status"]'), /불러왔어요/);
+    assert.equal(await main.locator('.calculator-share-code [role="alert"]').count(), 0);
+    assert.equal(await main.getByLabel('착용 부위', { exact: true }).inputValue(), 'hat');
+    assert.equal(await main.getByLabel('유니크 STR 12% 판매가 (억 메소)', { exact: true }).inputValue(), '10');
+    assert.equal(await main.getByLabel('모자 1번 조합의 판매가 (억 메소)', { exact: true }).inputValue(), '30');
+    assert.equal(await main.getByRole('switch', { name: miracle, exact: true }).getAttribute('aria-checked'), 'true');
+    await page.waitForFunction(() => {
+      const saved = JSON.parse(localStorage.getItem('mpc:auto:v1') || '{}');
+      return saved.part === 'hat' && saved.miracle === true && saved.statPrices?.['u:STR_12'] === '10';
+    });
+    await page.setViewportSize({ width: 375, height: 800 });
+    await assertNoOverflow(page, 'potential input code controls');
+  }, { init: idleWorkers });
+});
+
 test('potential hat combinations accept an all-stat companion and keep it after reload', async () => {
   await withPage(async page => {
     await open(page, 'potential');

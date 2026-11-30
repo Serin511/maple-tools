@@ -2,7 +2,8 @@ import { useState, useMemo, useEffect, useRef } from "react";
 import { COST_DEFAULT, HAT_STATS, PART_LABELS, STATS, primeAtomList, atomLabel } from "./potential-engine.mjs";
 import { normalizePotentialSettings, normalizePotentialPresets, migratePotentialPrices as migratePrices } from "./potential-settings.mjs";
 import { preparePotentialConfig, potentialDisplayStats, resetModeComparison } from "./potential-calculator.mjs";
-import { CalculatorHeader, CalculatorFooter, CalculatorCard, CalculateButton, PresetControls, TradeEquipmentSettings, TradeResetCostSettings, ToggleField, PrimeCubeSettings } from "./ui.jsx";
+import { encodePotentialCode, decodePotentialCode } from "./potential-code.mjs";
+import { CalculatorHeader, CalculatorFooter, CalculatorCard, CalculateButton, PresetControls, ShareCodeControls, TradeEquipmentSettings, TradeResetCostSettings, ToggleField, PrimeCubeSettings } from "./ui.jsx";
 import { TradePriceEditor } from "./TradePriceEditor.jsx";
 import "./potential.css";
 
@@ -348,6 +349,8 @@ export default function App() {
                 selectedName={presetSel} onSelect={name => { setPresetSel(name); if (name) applySnapshot(presets[name]); }}
                 onSave={savePreset} onDelete={deletePreset} />
               <div style={{ fontSize: 11, color: C.sub }}>입력값은 이 브라우저에 자동 저장돼요 (새로고침해도 유지)</div>
+              <ShareCodeControls onCreate={() => encodePotentialCode(snap())}
+                onLoad={code => { applySnapshot(decodePotentialCode(code)); setPresetSel(""); }} />
             </CalculatorCard>
             <TradeResetCostSettings
               costs={[["epic", "에픽", C.epic], ["unique", "유니크", C.unique], ["legend", "레전드리", C.legend]].map(([key, label, color]) => ({

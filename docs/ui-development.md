@@ -47,6 +47,7 @@ export default function ExamplePage() {
 | `CalculateButton` | `onClick`, `disabled`, `children` | 설정으로 계산·재계산하는 기본 동작 |
 | `NumericField` | `label`, `value`, `onChange`, `unit`, `scale`, `min`, `max`, `step` | 숫자와 단위를 함께 입력. 상태는 숫자 또는 빈 문자열 |
 | `PresetControls` | `names`, `presetName`, `setPresetName`, `selectedName`, `onSelect`, `onSave`, `onDelete` | 이름·Enter 저장·선택 적용·삭제를 같은 방식으로 제공 |
+| `ShareCodeControls` | `onCreate`, `onLoad` | 현재 입력을 코드로 만들어 클립보드에 복사하고, 붙여넣은 코드를 불러온다. `onCreate`는 코드 문자열을 반환하고 `onLoad`는 잘못된 코드에서 사용자에게 보일 메시지로 `Error`를 던진다 |
 | `TradePriceEditor` | `description`, `actions`, `gradeOptions`, `gradeValue`, `onGradeChange`, `children` | 오른쪽 넓은 판매가 카드·등급 선택·시세 입력 안내를 공유 |
 | `TradeEquipmentSettings` | `values`, `onChange`, `levelOptions`, `partOptions`, `startGradeOptions`, `pityFields`, `labels`, `purchaseLabel`, `floorLabel` | 장사 메뉴의 매입가·장비·실패 스택·수수료·처분가를 같은 순서로 입력. 부위 구분이 없는 메뉴는 `partOptions`를 생략 |
 | `TradeResetCostSettings` | `costs`, `note` | 등급별 재설정 비용을 같은 카드·정렬로 입력 |
@@ -86,6 +87,7 @@ export default function ExamplePage() {
 - 정확 해석 기대값과 몬테카를로 백분위는 구분한다. 시뮬레이션 예산이 부족하면 정확 해석 결과는 유지하고 시뮬레이션만 안내한다.
 - 저장된 JSON을 그대로 상태로 넣지 않는다. 배열·객체·enum·숫자를 정규화하고, 저장소 접근이 차단돼도 페이지가 동작해야 한다. 의도적으로 비운 행 배열 `[]`와 사용자 지정 효율 0은 유효한 값이다.
 - 프리셋은 같은 이름 입력·저장·선택 후 즉시 적용·삭제 순서로 제공한다. 개별 브라우저에 저장되며 서버에 전송하지 않는다.
+- 입력 코드는 프리셋 카드 아래에 둔다. 코드에는 검사값과 형식 버전을 포함하고, 손상된 코드는 `role="alert"`로 알린 뒤 현재 입력을 바꾸지 않는다. 클립보드 복사가 막히면 입력칸의 코드를 선택해 직접 복사하게 한다. 현재는 잠재능력 장사(`potential-code.mjs`)에서 제공한다.
 
 ## 검증과 문서
 
