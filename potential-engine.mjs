@@ -13,6 +13,7 @@
 export const GRADE_UP = { epic: 0.035, unique: 0.014 }; // 미라클데이 ×2 (천장/옵션확률 불변)
 export const PITY = { epic: 42, unique: 107 };
 export const ESCAPE = { line2: 0.2, line3: 0.05 }; // 이탈 확률 (공식)
+export const RESET_BATCH = 3; // 3회 재설정: 한 번에 같은 등급으로 3회, 멈출 결과 중 최고를 선택
 
 export const COST_DEFAULT = {
   // 레벨 구간별 1회 비용 (메소)
@@ -93,6 +94,8 @@ export function validateConfig(cfg) {
   if (cfg.fee > 100) throw new RangeError("수수료는 0~100%여야 합니다.");
   nonnegative(cfg.itemPrice, "매입가"); nonnegative(cfg.floorPrice, "깡통 처분가");
   for (const tier of ["epic", "unique", "legend"]) nonnegative(cfg.costs?.[tier], "재설정 비용");
+  if (cfg.resetBatch !== undefined && cfg.resetBatch !== 1 && cfg.resetBatch !== RESET_BATCH)
+    throw new RangeError("재설정 방식은 1회 또는 3회여야 합니다.");
   if (cfg.prime?.on) {
     nonnegative(cfg.prime.cost, "프라임 큐브 비용");
     if (cfg.prime.fixedKey !== "auto" && !primeAtomList(cfg.part, cfg.level).some((a) => a.key === cfg.prime.fixedKey))
@@ -348,6 +351,28 @@ export function solvePrime(part, level, fixedAtom, cands, _legacyAllstatCount, f
   return { states, idx, V, N, R, sell, cum, probById: pById, pNone };
 }
 
+// 레전드리 일반 재설정 한 번의 결과를 (최고가 타겟, 1줄 고정 여부) 클래스로 묶고
+// 판매·프라임 진입·깡통 처분 중 종료 가치가 가장 높은 선택지를 붙인다 (없으면 a = null).
+function primeExitClasses(part, level, lCap, fixedAtom, prime, feeMul, floorPrice, autoExclude) {
+  const { fams, rest } = familize(lCap);
+  const cls = {};
+  enumerateRolls(part, level, "legend", (p, a1, a2, a3) => {
+    const { best } = bestHit(fams, rest, comboSums(a1, a2, a3));
+    const fixed = a1.key === fixedAtom.key;
+    const key = (best ? best.id : "_") + (fixed ? "|f" : "");
+    const o = cls[key] || (cls[key] = { p: 0, best, fixed }); o.p += p;
+  });
+  const fv = floorPrice * feeMul;
+  const alt = (o) => {
+    const opts = [];
+    if (o.best) opts.push({ v: o.best.price * feeMul, type: "sell", rev: o.best.price * feeMul, tid: o.best.id, pn: 0 });
+    if (o.fixed) { const k = o.best ? prime.idx[o.best.id] : 0; opts.push({ v: prime.V[k], type: "prime", rev: prime.R[k], k, pn: prime.N[k] }); }
+    if (autoExclude && floorPrice > 0) opts.push({ v: fv, type: "floor", rev: fv, tid: "__floor", pn: 0 });
+    return opts.length ? opts.sort((a, b) => b.v - a.v)[0] : null;
+  };
+  return Object.values(cls).map((o) => ({ p: o.p, a: alt(o) }));
+}
+
 // ---------- 라운드 해석 엔진 (천장 이월 마르코프) ----------
 // gShift: 재설정 1회의 기회비용(장기 회당 기대 이득). 판정(판매/홀드·최적 정지)에만 반영, 실제 비용 계산엔 미반영
 export function buildEngine(cfg, gShift = 0) {
@@ -379,6 +404,8 @@ function buildSpecificEngine(cfg, gShift = 0) {
   const lAll = gradeStats(part, level, "legend", targetsL, undefined, feeMul, lCombos);
   const capaFrom = (st, list) => list.filter((t) => (st.satisf[t.id] || 0) > 1e-12);
   const uCap = capaFrom(uAll, targetsU), lCap = capaFrom(lAll, targetsL);
+  if (cfg.resetBatch === RESET_BATCH)
+    return buildBatchEngine(cfg, { g, feeMul, pE, pL, uAll, lAll, uCombos, lCombos, uCap, lCap });
 
   // 유니크 판정: 0.97×판매가 > 재진입 비용 + 에픽 구간 재설정 기회비용
   // (천장은 캐릭터 귀속·이월 → 판매 후 새 매물로 같은 상태에 복귀. 단, 그 사이 에픽 재설정 ~22회는 다른 매물에 썼다면 g/회씩 벌었을 시간)
@@ -443,28 +470,12 @@ function buildSpecificEngine(cfg, gShift = 0) {
   let prime = null, l1 = null;
   if (fixedAtom && lCap.length > 0) {
     prime = solvePrime(part, level, fixedAtom, lCap, undefined, feeMul, floorPrice, Cp, g, autoExclude);
-    const { fams, rest } = familize(lCap);
-    const cls = {};
-    enumerateRolls(part, level, "legend", (p, a1, a2, a3) => {
-      const { best } = bestHit(fams, rest, comboSums(a1, a2, a3));
-      const fixed = a1.key === fixedAtom.key;
-      const key = (best ? best.id : "_") + (fixed ? "|f" : "");
-      const o = cls[key] || (cls[key] = { p: 0, best, fixed }); o.p += p;
-    });
-    const classes = Object.values(cls);
-    const fv = floorPrice * feeMul;
-    const alt = (o) => {
-      const opts = [];
-      if (o.best) opts.push({ v: o.best.price * feeMul, type: "sell", rev: o.best.price * feeMul, tid: o.best.id, pn: 0 });
-      if (o.fixed) { const k = o.best ? prime.idx[o.best.id] : 0; opts.push({ v: prime.V[k], type: "prime", rev: prime.R[k], k, pn: prime.N[k] }); }
-      if (autoExclude && floorPrice > 0) opts.push({ v: fv, type: "floor", rev: fv, tid: "__floor", pn: 0 });
-      return opts.length ? opts.sort((a, b) => b.v - a.v)[0] : null;
-    };
+    const classes = primeExitClasses(part, level, lCap, fixedAtom, prime, feeMul, floorPrice, autoExclude);
     let W = -Infinity;
     if (autoExclude) {
       // 종료 가치가 높은 후보부터 채택하여 계속 가치의 고정점을 직접
       // 푼다. 희귀 목표를 3000회 값 반복으로 잘라 생기는 오차를 피한다.
-      const exits = classes.map((o) => ({ p: o.p, a: alt(o) })).filter((o) => o.a).sort((x, y) => y.a.v - x.a.v);
+      const exits = classes.filter((o) => o.a).sort((x, y) => y.a.v - x.a.v);
       let exitP = 0, valueSum = 0;
       for (const o of exits) {
         if (exitP > 0 && o.a.v < W) break;
@@ -474,7 +485,7 @@ function buildSpecificEngine(cfg, gShift = 0) {
     }
     let q = 0, rev = 0, pn = 0, pEnter = 0, pFloor = 0; const l1Cum = [];
     for (const o of classes) {
-      const a = alt(o);
+      const a = o.a;
       const exit = a && (autoExclude ? a.v >= W : true);
       if (!exit) continue;
       q += o.p; rev += o.p * a.rev; pn += o.p * a.pn;
@@ -548,10 +559,304 @@ function buildSpecificEngine(cfg, gShift = 0) {
     sRev += pi[j] * r.rev; sCost += pi[j] * r.cost; sResets += pi[j] * r.resets;
   }
   return {
-    pE, pL, epicRolls, reentry, reentryEff, gShift: g, feeMul,
+    batch: 1, pE, pL, epicRolls, reentry, reentryEff, gShift: g, feeMul,
     uCap, lCap, judgeU, judgeL, activeU, activeL, legMode, legHitFloor, prime, l1, legPrimeRolls,
     uProb: uAll.satisf, lProb: lAll.satisf, uCombos, lCombos,
     uSt, lSt, round, roundDist,
+    steady: { rev: sRev, cost: sCost, resets: sResets, profit: sRev - sCost - itemPrice },
+    breakeven: sRev - sCost,
+  };
+}
+
+// ---------- 3회 재설정 (한 번에 같은 등급으로 3회 · 멈출 결과 중 최고 선택) ----------
+// 같은 등급에서 size회를 이어서 돌릴 때의 승급 패턴. 회차마다 그때의 카운터로 천장을
+// 판정하고, 승급하면 카운터를 0으로 되돌린 뒤 남은 회차를 다시 센다(다음 매물로 이월).
+export function batchPatterns(counter, probability, cap, size = RESET_BATCH) {
+  let states = [{ ups: 0, carry: counter, p: 1 }];
+  for (let k = 0; k < size; k++) {
+    const next = new Map();
+    const add = (ups, carry, p) => {
+      if (p <= 0) return;
+      const key = ups * 1000 + carry, s = next.get(key);
+      if (s) s.p += p; else next.set(key, { ups, carry, p });
+    };
+    for (const s of states) {
+      const up = s.carry >= cap ? 1 : probability;
+      add(s.ups + 1, 0, s.p * up);
+      add(s.ups, s.carry + 1, s.p * (1 - up));
+    }
+    states = [...next.values()];
+  }
+  return states;
+}
+
+// 승급이 나올 때까지 묶음을 반복하는 구간: 기대 묶음 수와 (승급 횟수, 이월 카운터) 분포
+export function batchPityPhase(probability, cap, start, size = RESET_BATCH) {
+  const outcomes = new Map();
+  let counter = start, alive = 1, batches = 0;
+  while (alive > 0) {
+    batches += alive;
+    let fail = 0;
+    for (const s of batchPatterns(counter, probability, cap, size)) {
+      if (s.ups === 0) { fail += s.p; continue; }
+      const key = s.ups * 1000 + s.carry, o = outcomes.get(key);
+      if (o) o.p += alive * s.p; else outcomes.set(key, { ups: s.ups, carry: s.carry, p: alive * s.p });
+    }
+    alive *= fail; counter += size;
+  }
+  return { batches, outcomes: [...outcomes.values()] };
+}
+
+// 가치 내림차순 결과 목록에서 m번 독립으로 뽑았을 때 각 결과가 최고일 확률(w)과
+// 어느 결과도 나오지 않을 확률(none)
+function bestOf(levels, m) {
+  let c = 0, prev = 1;
+  const w = levels.map((level) => {
+    c += level.p;
+    const next = Math.pow(Math.max(0, 1 - c), m);
+    const weight = prev - next;
+    prev = next;
+    return weight;
+  });
+  return { w, none: prev };
+}
+
+// 판매 구성 누적표를 타겟별 판매 결과로 묶어 판매가 내림차순으로 정렬한다.
+function levelsByTid(cum) {
+  const byTid = new Map(); let prev = 0;
+  for (const e of cum) {
+    const p = e.c - prev; prev = e.c;
+    const level = byTid.get(e.tid);
+    if (level) level.p += p; else byTid.set(e.tid, { p, rev: e.rev, tid: e.tid });
+  }
+  return [...byTid.values()].sort((a, b) => b.rev - a.rev);
+}
+
+// 종료 가치 내림차순 클래스에서 묶음의 최고 결과로 멈출 집합과 계속 가치 W를 구한다.
+// 자동: W = (Σ v·P(최고=v) − 묶음 비용) / P(멈춤)의 고정점까지 상위 클래스를 채택.
+// 수동: 모든 종료 클래스에서 멈추며, W는 그 정책의 실제 계속 가치다.
+function settleBatch(classes, size, batchCost, optimize) {
+  const stop = []; let c = 0, prev = 1, sum = 0, W = -Infinity;
+  for (const cl of classes) {
+    if (cl.p <= 0) continue;
+    if (optimize && stop.length && cl.v < W) break;
+    c += cl.p;
+    const next = Math.pow(Math.max(0, 1 - c), size);
+    sum += cl.v * (prev - next); prev = next;
+    stop.push({ ...cl, i: stop.length });
+    W = (sum - batchCost) / Math.max(1 - prev, 1e-300);
+  }
+  return { stop, W };
+}
+
+function legendBatchModel(stop, W, size, Cl, Cp) {
+  const best = bestOf(stop, size);
+  const Q = Math.max(1 - best.none, 1e-12);
+  let rev = 0, prime = 0, c = 0;
+  const cumB = stop.map((cl, i) => { rev += cl.rev * best.w[i]; prime += cl.pn * best.w[i]; c += best.w[i]; return { c, i }; });
+  c = 0;
+  const cum1 = stop.map((cl, i) => ({ c: (c += cl.p), i }));
+  const legend = size / Q;
+  const cont = { rev: rev / Q, legend, prime: prime / Q, cost: Cl * legend + Cp * prime / Q, resets: legend + prime / Q };
+  return { stop, W, Q, cont, cum1, cumB };
+}
+
+// 3회 재설정 엔진. 상태는 (에픽 이월 카운터 0~2, 유→레 스택 0~107)이다.
+//  - 3회 모두 묶음 직전 등급으로 돌리고 비용은 그 등급 비용 × 3이다.
+//  - 승급이 나오면 해당 카운터를 0으로 돌리고, 같은 묶음의 남은 회차를 다시 쌓아 다음 매물로 이월한다.
+//  - 유니크 묶음에서 레전드리 승급과 유니크 판매 결과가 함께 나오면 판매가가 레전드리
+//    기대 가치(판매 결과 또는 계속 가치 W) 이상일 때만 유니크를 판매한다.
+//  - 프라임 큐브는 기존처럼 1회씩 사용한다.
+function buildBatchEngine(cfg, base) {
+  const { part, level, targetsU, targetsL, costs, itemPrice, floorPrice, autoExclude } = cfg;
+  const { g, feeMul, pE, pL, uAll, lAll, uCombos, lCombos, uCap, lCap } = base;
+  const B = RESET_BATCH, N = PITY.unique + 1, E = B;
+  const Ce = costs.epic, Cu = costs.unique, Cl = costs.legend;
+  const Cp = cfg.prime?.cost || 0;
+  const fv = floorPrice * feeMul;
+
+  // 에픽: 새 매물의 시작 카운터(이전 매물에서 이월된 0~2)별 묶음 수와 승급 묶음 결과
+  const epic = Array.from({ length: E }, (_, e) => batchPityPhase(pE, PITY.epic, e, B));
+  const epicRolls = epic[0].batches * B;
+  const reentry = itemPrice + epicRolls * Ce;
+  const reentryEff = itemPrice + epicRolls * (Ce + g);
+
+  const judgeU = {};
+  uCap.forEach((t) => (judgeU[t.id] = t.price * feeMul > reentryEff));
+  const activeU = autoExclude ? uCap.filter((t) => judgeU[t.id]) : uCap;
+  const uSt = gradeStats(part, level, "unique", activeU, undefined, feeMul, undefined, targetsU);
+  const uLevels = levelsByTid(uSt.cum);
+
+  // 레전드리 한 번의 결과를 종료 클래스로 묶는다. 자동 판매에서는 깡통가 이하의 타겟과
+  // 미달 결과를 깡통 처분으로 합친다.
+  const judgeL = {};
+  let legMode = "A", legend = null, prime = null, l1 = null;
+  const floorClass = (p) => ({ p, v: fv, rev: fv, pn: 0, type: "floor", tid: "__floor" });
+  if (lCap.length > 0) {
+    const floorOK = autoExclude && floorPrice > 0;
+    let floorP = floorOK ? 1 - lAll.q : 0;
+    const classes = [];
+    for (const l of levelsByTid(lAll.cum)) {
+      if (floorOK && l.rev <= fv) floorP += l.p;
+      else classes.push({ p: l.p, v: l.rev, rev: l.rev, pn: 0, type: "sell", tid: l.tid });
+    }
+    if (floorP > 0) classes.push(floorClass(floorP));
+    classes.sort((a, b) => b.v - a.v);
+    const { stop, W } = settleBatch(classes, B, B * (Cl + g), autoExclude);
+    const sold = new Set(stop.filter((cl) => cl.type === "sell").map((cl) => cl.tid));
+    lCap.forEach((t) => (judgeL[t.id] = sold.has(t.id)));
+    if (sold.size > 0) {
+      legend = legendBatchModel(stop, W, B, Cl, Cp);
+      legMode = stop.some((cl) => cl.type === "floor") ? "C" : "B";
+    }
+  }
+  const fixedAtom = cfg.prime?.on ? primeAtomList(part, level).find((a) => a.key === cfg.prime.fixedKey) : null;
+  if (fixedAtom && lCap.length > 0) {
+    prime = solvePrime(part, level, fixedAtom, lCap, undefined, feeMul, floorPrice, Cp, g, autoExclude);
+    const classes = primeExitClasses(part, level, lCap, fixedAtom, prime, feeMul, floorPrice, autoExclude)
+      .filter((o) => o.a).map((o) => ({ p: o.p, ...o.a })).sort((a, b) => b.v - a.v);
+    const { stop, W } = settleBatch(classes, B, B * (Cl + g), autoExclude);
+    const best = bestOf(stop, B);
+    if (1 - best.none > 1e-12) {
+      legMode = "P"; legend = legendBatchModel(stop, W, B, Cl, Cp);
+      lCap.forEach((t) => (judgeL[t.id] = autoExclude ? t.price * feeMul >= W : true));
+      let enter = 0, enterRolls = 0;
+      stop.forEach((cl, i) => { if (cl.type === "prime") { enter += best.w[i]; enterRolls += best.w[i] * cl.pn; } });
+      l1 = { q: legend.Q, W, pEnter: enter / legend.Q, avgPrimeRolls: enterRolls / Math.max(enter, 1e-12), fixedLabel: atomLabel(fixedAtom) };
+    } else prime = null;
+  }
+  if (!legend) {
+    // 활성 레전드리 타겟이 없으면 승급 결과를 깡통가로 즉시 처분한다.
+    legMode = "A";
+    legend = legendBatchModel([{ ...floorClass(1), i: 0 }], fv, B, Cl, Cp);
+    lCap.forEach((t) => (judgeL[t.id] = false));
+  }
+  const activeL = lCap.filter((t) => judgeL[t.id]);
+  const lSt = gradeStats(part, level, "legend", activeL, undefined, feeMul, undefined, targetsL);
+  const legHitFloor = legend.stop.some((cl) => cl.type === "floor") || !!prime?.sell[0];
+
+  // 승급 결과 u개 중 최고 결과의 분포 (cl = null: 종료 결과 없음 → 계속 가치 W)
+  const legendOutcomes = (u) => {
+    const best = bestOf(legend.stop, u);
+    return [...legend.stop.map((cl, i) => ({ p: best.w[i], cl })), { p: best.none, cl: null }];
+  };
+  const uniqueOutcomes = (f) => {
+    const best = bestOf(uLevels, f);
+    return [...uLevels.map((lv, i) => ({ p: best.w[i], lv })), { p: best.none, lv: null }];
+  };
+  const legPrimeRolls = legendOutcomes(1).reduce((s, o) => s + o.p * (o.cl ? o.cl.pn : legend.cont.prime), 0);
+  // 유니크 묶음에 승급이 u번 섞인 경우의 종료 결과 (나머지 B−u회는 유니크 결과)
+  const terminal = [null];
+  for (let u = 1; u <= B; u++) {
+    const t = { rev: 0, cost: 0, resets: 0 };
+    for (const a of uniqueOutcomes(B - u)) for (const b of legendOutcomes(u)) {
+      const p = a.p * b.p;
+      if (p <= 0) continue;
+      const legendValue = b.cl ? b.cl.v : legend.W;
+      if (a.lv && a.lv.rev >= legendValue) { t.rev += p * a.lv.rev; continue; }
+      if (b.cl) { t.rev += p * b.cl.rev; t.cost += p * b.cl.pn * Cp; t.resets += p * b.cl.pn; }
+      else { t.rev += p * legend.cont.rev; t.cost += p * legend.cont.cost; t.resets += p * legend.cont.resets; }
+    }
+    terminal.push(t);
+  }
+  // 에픽 승급 묶음의 유니크 결과 m개 중 최고 판매
+  const entry = [null];
+  for (let m = 1; m <= B; m++) {
+    const best = bestOf(uLevels, m);
+    entry.push({ sale: 1 - best.none, rev: uLevels.reduce((s, lv, i) => s + lv.rev * best.w[i], 0) });
+  }
+
+  // 유니크 국면: 스택 j에서 묶음을 시작할 때의 기대 비용·수익·횟수와 다음 스택 분포.
+  // Gd는 전체, Gk는 레전드리 승급 없이 끝난(천장 미소모) 경우만 담는다.
+  const Gc = new Float64Array(N), Gr = new Float64Array(N), Gn = new Float64Array(N);
+  const Gd = Array.from({ length: N }, () => new Float64Array(N));
+  const Gk = Array.from({ length: N }, () => new Float64Array(N));
+  const sale3 = entry[B];
+  for (let j = N - 1; j >= 0; j--) {
+    let c = B * Cu, r = 0, n = B;
+    const d = Gd[j], k = Gk[j];
+    for (const s of batchPatterns(j, pL, PITY.unique, B)) {
+      if (s.ups > 0) {
+        const t = terminal[s.ups];
+        c += s.p * t.cost; r += s.p * t.rev; n += s.p * t.resets; d[s.carry] += s.p;
+        continue;
+      }
+      r += s.p * sale3.rev; d[s.carry] += s.p * sale3.sale; k[s.carry] += s.p * sale3.sale;
+      const cont = s.p * (1 - sale3.sale);
+      if (cont <= 0) continue;
+      c += cont * Gc[s.carry]; r += cont * Gr[s.carry]; n += cont * Gn[s.carry];
+      const nd = Gd[s.carry], nk = Gk[s.carry];
+      for (let x = 0; x < N; x++) { d[x] += cont * nd[x]; k[x] += cont * nk[x]; }
+    }
+    Gc[j] = c; Gr[j] = r; Gn[j] = n;
+  }
+
+  const validateCarry = (e) => {
+    if (!Number.isInteger(e) || e < 0 || e >= E) throw new RangeError("에픽 이월 카운터는 0~2의 정수여야 합니다.");
+  };
+  const round = (j0, e0 = 0) => {
+    validateStack(j0); validateCarry(e0);
+    let cost = epic[e0].batches * B * Ce, resets = epic[e0].batches * B, rev = 0;
+    for (const o of epic[e0].outcomes) {
+      const en = entry[o.ups], go = o.p * (1 - en.sale);
+      rev += o.p * en.rev + go * Gr[j0]; cost += go * Gc[j0]; resets += go * Gn[j0];
+    }
+    return { cost, rev, resets, profit: rev - cost - itemPrice };
+  };
+  // 다음 매물의 상태 분포 (인덱스 = 에픽 이월 × 108 + 유→레 스택)
+  const transition = (j0, e0, rows) => {
+    validateStack(j0); validateCarry(e0);
+    const d = new Float64Array(E * N), row = rows[j0];
+    for (const o of epic[e0].outcomes) {
+      const sale = o.p * entry[o.ups].sale, go = o.p - sale;
+      d[o.carry * N + j0] += sale;
+      for (let x = 0; x < N; x++) if (row[x] > 0) d[o.carry * N + x] += go * row[x];
+    }
+    return d;
+  };
+  const roundDist = (j0, e0 = 0) => transition(j0, e0, Gd);
+  const campaignDist = (j0, e0 = 0) => transition(j0, e0, Gk);
+
+  // 정상 분포: 에픽 결과(이월 카운터)와 유니크 국면(스택)을 나눠 곱하는 전이로 반복한다.
+  const sparse = Gd.map((row) => {
+    const idx = [], val = [];
+    row.forEach((v, x) => { if (v > 0) { idx.push(x); val.push(v); } });
+    return { idx, val };
+  });
+  let pi = Array.from({ length: E }, () => new Float64Array(N)); pi[0][0] = 1;
+  for (let it = 0; it < 1000; it++) {
+    const nx = Array.from({ length: E }, () => new Float64Array(N));
+    const go = Array.from({ length: E }, () => new Float64Array(N));
+    for (let e = 0; e < E; e++) for (const o of epic[e].outcomes) {
+      const sale = entry[o.ups].sale;
+      for (let j = 0; j < N; j++) {
+        const m = pi[e][j] * o.p;
+        if (!m) continue;
+        nx[o.carry][j] += m * sale; go[o.carry][j] += m * (1 - sale);
+      }
+    }
+    for (let e = 0; e < E; e++) for (let j = 0; j < N; j++) {
+      const m = go[e][j];
+      if (!m) continue;
+      const { idx, val } = sparse[j];
+      for (let t = 0; t < idx.length; t++) nx[e][idx[t]] += m * val[t];
+    }
+    let diff = 0;
+    for (let e = 0; e < E; e++) for (let j = 0; j < N; j++) diff += Math.abs(nx[e][j] - pi[e][j]);
+    pi = nx;
+    if (diff < 1e-13) break;
+  }
+  let sRev = 0, sCost = 0, sResets = 0;
+  for (let e = 0; e < E; e++) for (let j = 0; j < N; j++) {
+    if (pi[e][j] < 1e-14) continue;
+    const r = round(j, e);
+    sRev += pi[e][j] * r.rev; sCost += pi[e][j] * r.cost; sResets += pi[e][j] * r.resets;
+  }
+  return {
+    batch: B, pE, pL, epicRolls, reentry, reentryEff, gShift: g, feeMul,
+    uCap, lCap, judgeU, judgeL, activeU, activeL, legMode, legHitFloor, prime, l1, legPrimeRolls,
+    uProb: uAll.satisf, lProb: lAll.satisf, uCombos, lCombos,
+    uSt, lSt, legend, round, roundDist, campaignDist,
     steady: { rev: sRev, cost: sCost, resets: sResets, profit: sRev - sCost - itemPrice },
     breakeven: sRev - sCost,
   };
@@ -659,6 +964,7 @@ export function runMC(eng, cfg, startJ, samples, mode = "chain", options = {}) {
     for (const e of cum) if (r < e.c) return e;
     return last;
   };
+  if (eng.batch === RESET_BATCH) return runBatchMC(eng, cfg, startJ, samples, mode, maxRounds, rnd, sample);
   const profits = []; const tidCount = {};
   let totResets = 0, totRounds = 0, totProfit = 0, j = startJ;
   for (let i = 0; i < samples; i++) {
@@ -692,15 +998,8 @@ export function runMC(eng, cfg, startJ, samples, mode = "chain", options = {}) {
             if (e.type === "sell") { rev = e.rev; tid = "l|" + e.tid; }
             else if (e.type === "floor") { rev = e.rev; tid = "__floor"; }
             else {
-              let k = e.k;
-              while (!eng.prime.sell[k]) {
-                const lower = eng.prime.cum[k].c;
-                const improveP = eng.prime.cum.at(-1).c - lower;
-                if (!(improveP > 0)) throw new RangeError("프라임 시뮬레이션이 종료할 수 없습니다.");
-                const rolls = sampleGeometric(improveP, rnd);
-                resets += rolls; cost += rolls * cfg.prime.cost;
-                k = sample(eng.prime.cum, 0, lower).k;
-              }
+              const p = primeUntilSale(eng, cfg, e.k, rnd, sample), k = p.k;
+              resets += p.resets; cost += p.cost;
               rev = eng.prime.states[k].price * eng.feeMul;
               tid = k === 0 ? "__floor" : "p|" + eng.prime.states[k].id;
             }
@@ -722,10 +1021,102 @@ export function runMC(eng, cfg, startJ, samples, mode = "chain", options = {}) {
     } while (mode === "campaign" && !legendHit);
     profits.push(acc); totProfit += acc; totResets += accResets;
   }
+  return mcSummary(profits, tidCount, samples, totRounds, totProfit, totResets);
+}
+
+function mcSummary(profits, tidCount, samples, totRounds, totProfit, totResets) {
   profits.sort((a, b) => a - b);
   const pct = (p) => profits[Math.min(profits.length - 1, Math.floor(p * profits.length))];
   return { p10: pct(0.1), p50: pct(0.5), p90: pct(0.9), tidCount, rounds: samples, compRounds: totRounds,
     avgProfit: totProfit / samples, avgResets: totResets / samples, avgRounds: totRounds / samples };
+}
+
+// 프라임 단계: 판매 상태가 될 때까지 더 높은 상태가 나오는 대기를 기하분포로 뽑는다.
+function primeUntilSale(eng, cfg, k, rnd, sample) {
+  let resets = 0, cost = 0;
+  while (!eng.prime.sell[k]) {
+    const lower = eng.prime.cum[k].c;
+    const improveP = eng.prime.cum.at(-1).c - lower;
+    if (!(improveP > 0)) throw new RangeError("프라임 시뮬레이션이 종료할 수 없습니다.");
+    const rolls = sampleGeometric(improveP, rnd);
+    resets += rolls; cost += rolls * cfg.prime.cost;
+    k = sample(eng.prime.cum, 0, lower).k;
+  }
+  return { k, resets, cost };
+}
+
+// 3회 재설정 시뮬레이션: 에픽·유니크는 묶음마다 세 결과를 직접 뽑고(천장 판정 포함),
+// 레전드리 계속 구간만 묶음 최고 결과가 종료 클래스일 때까지의 대기를 기하분포로 건너뛴다.
+function runBatchMC(eng, cfg, startJ, samples, mode, maxRounds, rnd, sample) {
+  const B = eng.batch, { costs, itemPrice } = cfg, { legend } = eng;
+  const uniqueRoll = () => (rnd() < eng.uSt.q ? sample(eng.uSt.cum, 0) : null);
+  const legendRoll = () => {
+    const r = rnd();
+    for (const e of legend.cum1) if (r < e.c) return e.i;
+    return -1; // 종료 클래스 아님
+  };
+  const finishLegend = (i) => {
+    let resets = 0, cost = 0;
+    if (i < 0) {
+      const batches = sampleGeometric(legend.Q, rnd);
+      resets += batches * B; cost += batches * B * costs.legend;
+      i = sample(legend.cumB, 0).i;
+    }
+    const cl = legend.stop[i];
+    if (cl.type !== "prime") return { rev: cl.rev, tid: cl.type === "floor" ? "__floor" : "l|" + cl.tid, resets, cost };
+    const p = primeUntilSale(eng, cfg, cl.k, rnd, sample), st = eng.prime.states[p.k];
+    return { rev: st.price * eng.feeMul, tid: p.k === 0 ? "__floor" : "p|" + st.id, resets: resets + p.resets, cost: cost + p.cost };
+  };
+  const profits = []; const tidCount = {};
+  let totResets = 0, totRounds = 0, totProfit = 0, j = startJ, e = 0;
+  for (let s = 0; s < samples; s++) {
+    if (mode !== "chain") { j = startJ; e = 0; }
+    let acc = 0, accResets = 0, legendHit = false;
+    do {
+      if (totRounds >= maxRounds) throw new RangeError("시뮬레이션 거래 예산을 초과했습니다. 해석 기대값을 확인하거나 표본 수를 줄이세요.");
+      let resets = 0, cost = itemPrice, rev = 0, tid = null, best = null;
+      for (let ups = 0; !ups;) {
+        resets += B; cost += B * costs.epic;
+        for (let k = 0; k < B; k++) {
+          if (e < PITY.epic && rnd() >= eng.pE) { e++; continue; }
+          e = 0; ups++;
+          const u = uniqueRoll();
+          if (u && (!best || u.rev > best.rev)) best = u;
+        }
+      }
+      if (best) { rev = best.rev; tid = "u|" + best.tid; }
+      else for (;;) {
+        resets += B; cost += B * costs.unique;
+        let ups = 0, bestU = null, bestL = -1;
+        for (let k = 0; k < B; k++) {
+          if (j < PITY.unique && rnd() >= eng.pL) {
+            j++;
+            const u = uniqueRoll();
+            if (u && (!bestU || u.rev > bestU.rev)) bestU = u;
+            continue;
+          }
+          j = 0; ups++;
+          const i = legendRoll();
+          if (i >= 0 && (bestL < 0 || i < bestL)) bestL = i;
+        }
+        if (ups) {
+          legendHit = true;
+          const legendValue = bestL >= 0 ? legend.stop[bestL].v : legend.W;
+          if (bestU && bestU.rev >= legendValue) { rev = bestU.rev; tid = "u|" + bestU.tid; }
+          else {
+            const out = finishLegend(bestL);
+            rev = out.rev; tid = out.tid; resets += out.resets; cost += out.cost;
+          }
+          break;
+        }
+        if (bestU) { rev = bestU.rev; tid = "u|" + bestU.tid; break; }
+      }
+      acc += rev - cost; accResets += resets; totRounds++;
+      tidCount[tid] = (tidCount[tid] || 0) + 1;
+    } while (mode === "campaign" && !legendHit);
+    profits.push(acc); totProfit += acc; totResets += accResets;
+  }
+  return mcSummary(profits, tidCount, samples, totRounds, totProfit, totResets);
 }
 
 // 천장 소모(레전드리 도달)까지 라운드 반복 기대치 (j0 ≥ 0)
@@ -735,6 +1126,7 @@ export function campaignStats(eng, j0, itemPrice) {
   nonnegative(itemPrice, "매입가");
   if (eng.uSt.q >= 1 - 1e-14)
     throw new RangeError("유니크에서 항상 판매하면 천장 소모 캠페인은 종료되지 않습니다.");
+  if (eng.batch === RESET_BATCH) return batchCampaignStats(eng, j0, itemPrice);
   const N = PITY.unique + 1;
   const P = new Float64Array(N), C = new Float64Array(N), R = new Float64Array(N), Ro = new Float64Array(N);
   for (let j = N - 1; j >= 0; j--) {
@@ -750,4 +1142,49 @@ export function campaignStats(eng, j0, itemPrice) {
   }
   const rounds = Math.max(Ro[j0], 1e-9);
   return { profit: P[j0], cost: C[j0], resets: R[j0], rounds, breakeven: (P[j0] + rounds * itemPrice) / rounds };
+}
+
+// 3회 재설정 캠페인. 상태 = (에픽 이월 카운터, 유→레 스택). 에픽 승급 묶음의 즉시 판매는
+// 같은 스택의 다른 이월 카운터로 돌아오므로 스택마다 3×3 연립방정식을 풀고, 유니크
+// 판매는 더 높은 스택으로만 이동하므로 높은 스택부터 후진으로 푼다.
+function batchCampaignStats(eng, j0, itemPrice) {
+  const N = PITY.unique + 1, E = RESET_BATCH;
+  const X = new Array(E * N); // [순익, 비용, 재설정, 매물 수]
+  for (let j = N - 1; j >= 0; j--) {
+    const A = [], rhs = [];
+    for (let e = 0; e < E; e++) {
+      const d = eng.campaignDist(j, e), r = eng.round(j, e);
+      const v = [r.profit, r.cost, r.resets, 1], row = new Array(E).fill(0);
+      for (let e2 = 0; e2 < E; e2++) for (let k = j; k < N; k++) {
+        const w = d[e2 * N + k];
+        if (!(w > 0)) continue;
+        if (k === j) { row[e2] += w; continue; }
+        for (let t = 0; t < 4; t++) v[t] += w * X[e2 * N + k][t];
+      }
+      A.push(row.map((w, e2) => (e2 === e ? 1 : 0) - w)); rhs.push(v);
+    }
+    const sol = solveSmall(A, rhs);
+    for (let e = 0; e < E; e++) X[e * N + j] = sol[e];
+  }
+  const [profit, cost, resets, count] = X[j0];
+  const rounds = Math.max(count, 1e-9);
+  return { profit, cost, resets, rounds, breakeven: (profit + rounds * itemPrice) / rounds };
+}
+
+// 부분 피벗 가우스 소거 (여러 우변 벡터)
+function solveSmall(A, rhs) {
+  const n = A.length, a = A.map((row, i) => [...row, ...rhs[i]]), m = a[0].length;
+  for (let col = 0; col < n; col++) {
+    let pivot = col;
+    for (let r = col + 1; r < n; r++) if (Math.abs(a[r][col]) > Math.abs(a[pivot][col])) pivot = r;
+    if (Math.abs(a[pivot][col]) < 1e-14)
+      throw new RangeError("유니크에서 항상 판매하면 천장 소모 캠페인은 종료되지 않습니다.");
+    [a[col], a[pivot]] = [a[pivot], a[col]];
+    for (let r = 0; r < n; r++) {
+      if (r === col) continue;
+      const f = a[r][col] / a[col][col];
+      if (f) for (let c = col; c < m; c++) a[r][c] -= f * a[col][c];
+    }
+  }
+  return a.map((row, i) => row.slice(n).map((x) => x / row[i]));
 }

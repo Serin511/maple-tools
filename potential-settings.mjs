@@ -77,6 +77,7 @@ export function normalizePotentialSettings(value) {
     gloveRows: rows(own(saved, 'gloveRows'), 'crit'),
     accPrices: Object.fromEntries(['drop2', 'meso2', 'dropmeso', 'dm3'].map(key => [key, scalar(own(accPrices, key), '')])),
     pityMode: choice(own(saved, 'pityMode'), ['single', 'campaign'], 'single'),
+    tripleReset: boolean(own(saved, 'tripleReset'), false),
     primeOn: boolean(own(saved, 'primeOn'), false),
     primeCostEok: scalar(own(saved, 'primeCostEok'), '7'),
     primeFixed: choice(own(saved, 'primeFixed'), ['auto', ...primeKeys], 'auto'),

@@ -177,6 +177,12 @@ input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; marg
 .calculator-preset-controls > :is(input, select) { flex: 1; min-width: 0; }
 .calculator-preset-controls button { flex-shrink: 0; padding: 8px 9px; border: 1px solid var(--ui-input-border); border-radius: 6px; color: var(--ui-text); background: var(--ui-input); font-size: 11px; white-space: nowrap; }
 .calculator-preset-controls button:hover:not(:disabled) { border-color: var(--ui-accent); color: var(--ui-accent); }
+.calculator-share-code { margin-top: 6px; padding-top: 14px; border-top: 1px solid var(--ui-border); }
+.calculator-share-code h3 { font-size: 13px; }
+.calculator-share-code p { margin-top: 4px; color: var(--ui-muted); font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
+.calculator-share-code .calculator-preset-controls > button:only-child { flex: 1; }
+.calculator-share-code input { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+.calculator-share-code .calculator-share-error { color: var(--ui-negative); }
 .calculator-page :where(.ability-section-title, .flame-section-title) { flex-wrap: wrap; }
 .calculator-page :where(.ability-table-scroll, .flame-table-scroll) { max-width: 100%; overscroll-behavior-inline: contain; }
 .calculator-page .ability-remove { position: static; display: block; margin-left: auto; margin-bottom: 4px; }

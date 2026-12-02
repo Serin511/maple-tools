@@ -10,7 +10,7 @@ test('missing and malformed snapshots restore the original defaults as independe
     hatRows: [{ cd: 2, statMin: 12, stat: 'STR', price: '' }, { cd: 3, statMin: 0, stat: 'STR', price: '' }, { cd: 4, statMin: 0, stat: 'STR', price: '' }],
     gloveRows: [{ crit: 8, statMin: 12, stat: 'STR', price: '' }, { crit: 16, statMin: 0, stat: 'STR', price: '' }, { crit: 24, statMin: 0, stat: 'STR', price: '' }],
     accPrices: { drop2: '', meso2: '', dropmeso: '', dm3: '' },
-    pityMode: 'single', primeOn: false, primeCostEok: '7', primeFixed: 'auto',
+    pityMode: 'single', tripleReset: false, primeOn: false, primeCostEok: '7', primeFixed: 'auto',
   };
   for (const value of [undefined, null, false, 1, 'bad', [], {}]) assert.deepEqual(normalizePotentialSettings(value), expected);
   const changed = normalizePotentialSettings();
@@ -137,4 +137,11 @@ test('inherited settings never override defaults and prototype-like preset names
   assert.equal(Object.hasOwn(result, '__proto__'), true);
   assert.equal(result.__proto__.part, 'hat');
   assert.deepEqual(result.__proto__.hatRows, []);
+});
+
+test('triple reset restores only a saved boolean and defaults to single resets', () => {
+  assert.equal(normalizePotentialSettings(null).tripleReset, false);
+  assert.equal(normalizePotentialSettings({ tripleReset: true }).tripleReset, true);
+  for (const value of ['true', 1, {}, null]) assert.equal(normalizePotentialSettings({ tripleReset: value }).tripleReset, false);
+  assert.equal(normalizePotentialPresets({ batch: { tripleReset: true } }).batch.tripleReset, true);
 });

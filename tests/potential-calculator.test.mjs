@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { preparePotentialConfig, calculatePotentialStrategy, potentialDisplayStats } from '../potential-calculator.mjs';
+import { preparePotentialConfig, calculatePotentialStrategy, potentialDisplayStats, resetModeComparison } from '../potential-calculator.mjs';
 import { solveEngine, campaignStats } from '../potential-engine.mjs';
 
 const close = (a, b, tolerance = 1e-10) => assert.ok(Math.abs(a - b) <= tolerance * Math.max(1, Math.abs(b)), `${a} != ${b}`);
@@ -192,4 +192,24 @@ test('actual worker posts matching request ids, serializable results and errors 
     if (originalSelf === undefined) delete globalThis.self;
     else globalThis.self = originalSelf;
   }
+});
+
+test('triple reset compares its policy with single resets and crosses the worker boundary', () => {
+  const input = settings({ tripleReset: true, targetsL: [{ id: 'str24', kind: 'stat', stat: 'STR', min: 24, price: 1e6 }] });
+  const result = calculatePotentialStrategy(input);
+  assert.equal(result.cfg.resetBatch, 3);
+  assert.equal(result.eng.batch, 3);
+  assert.ok(result.camp && result.mc);
+  const single = solveEngine({ ...preparePotentialConfig(input), resetBatch: 1 });
+  assert.deepEqual(result.single.steady, single.steady);
+  assert.equal(result.single.batch, 1);
+  assert.deepEqual(structuredClone(result), result);
+  const comparison = resetModeComparison(result);
+  close(comparison.triple.profit, result.eng.steady.profit);
+  close(comparison.triple.profitPerReset, result.eng.steady.profit / result.eng.steady.resets);
+  close(comparison.single.profitPer100Eok, single.steady.profit / (single.steady.cost + result.cfg.itemPrice) * 100e8);
+  const plain = calculatePotentialStrategy(settings());
+  assert.equal(plain.cfg.resetBatch, 1);
+  assert.equal(plain.single, null);
+  assert.equal(resetModeComparison(plain), null);
 });

@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, useRef, useState } from 'react';
 import { ADDITIONAL_SUBSTATS, DEFAULT_ADDITIONAL_EFFICIENCY } from './additional-data.mjs';
 
 /** Shared page framing keeps calculator navigation and headings consistent. */
@@ -44,6 +44,46 @@ export function PresetControls({ names, presetName, setPresetName, selectedName,
       </select>
       <button type="button" disabled={!selectedName} onClick={onDelete}>삭제</button>
     </div>
+  </div>;
+}
+
+/** Input codes copy every setting to another browser. A rejected code leaves the current inputs untouched. */
+export function ShareCodeControls({ onCreate, onLoad }) {
+  const [code, setCode] = useState('');
+  const [message, setMessage] = useState({ error: false, text: '' });
+  const input = useRef(null);
+  const create = async () => {
+    let next;
+    try { next = onCreate(); }
+    catch (error) { setMessage({ error: true, text: error.message }); return; }
+    setCode(next);
+    try {
+      await navigator.clipboard.writeText(next);
+      setMessage({ error: false, text: `코드를 복사했어요 (${next.length}자). 다른 브라우저에서 붙여넣고 불러오세요.` });
+    } catch {
+      setMessage({ error: false, text: `코드를 만들었어요 (${next.length}자). 입력칸의 코드를 직접 복사해 주세요.` });
+      requestAnimationFrame(() => input.current?.select());
+    }
+  };
+  const load = () => {
+    try { onLoad(code); setMessage({ error: false, text: '코드의 입력값을 불러왔어요.' }); }
+    catch (error) { setMessage({ error: true, text: error.message }); }
+  };
+  return <div className="calculator-share-code">
+    <h3>입력 코드</h3>
+    <p>현재 입력 전체를 영문·숫자 코드로 만들어 다른 브라우저나 기기에서 불러올 수 있어요.</p>
+    <div className="calculator-preset-controls">
+      <button type="button" onClick={create}>현재 입력을 코드로 복사</button>
+    </div>
+    <div className="calculator-preset-controls">
+      <input ref={input} aria-label="입력 코드" value={code} placeholder="코드 붙여넣기"
+        spellCheck={false} autoCapitalize="off" autoCorrect="off" autoComplete="off"
+        onChange={event => { setCode(event.target.value); setMessage({ error: false, text: '' }); }}
+        onKeyDown={event => { if (event.key === 'Enter' && code.trim()) { event.preventDefault(); load(); } }} />
+      <button type="button" disabled={!code.trim()} onClick={load}>코드 불러오기</button>
+    </div>
+    <p role="status" aria-live="polite">{!message.error && message.text}</p>
+    {message.error && <p className="calculator-share-error" role="alert">{message.text}</p>}
   </div>;
 }
 
